@@ -5222,6 +5222,17 @@ private slots:
         // Beside a longer one, as far as both agree is a folder's whole name.
         QDir(home.path()).mkpath(typed + " 2");
         QCOMPARE(Backend::complete("~/" + typed.left(2), h, h), "~/" + stored);
+        // Beside its twin, the one stored as it's typed is kept.
+        QDir(home.path()).mkpath(typed);
+        QCOMPARE(Backend::complete("~/" + typed, h, h), "~/" + typed);
+        QCOMPARE(Backend::complete("~/" + stored, h, h), "~/" + stored);
+        // What several names share is given as they're stored, so typing the
+        // rest of one opens it.
+        const QString shared = QString::fromUtf8("Żółw ").normalized(QString::NormalizationForm_D);
+        QDir(home.path()).mkpath(shared + "A");
+        QDir(home.path()).mkpath(shared + "B");
+        QCOMPARE(Backend::complete("~/" + QString::fromUtf8("Żó").normalized(QString::NormalizationForm_C), h, h),
+                 "~/" + shared);
     }
 
     void backendKeepsTheWorkingDirectoryOnItsFolder()

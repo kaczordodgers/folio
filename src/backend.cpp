@@ -976,13 +976,15 @@ QString Backend::complete(const QString &text, const QString &home, const QStrin
     // Compared composed, as a search is, and completed to the name as it's
     // stored, since only that opens the folder.
     const auto composed = [](const QString &name) { return name.normalized(QString::NormalizationForm_C); };
-    const QString part = composed(text.mid(slash + 1));
+    const QString typed = text.mid(slash + 1);
+    const QString part = composed(typed);
     const QString folder = expandTyped(head.isEmpty() ? "." : head, home, current);
     QStringList matches;
     const auto names = QDir(folder).entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden, QDir::Name);
     for (const QString &name : names)
         if (composed(name).startsWith(part) && (part.startsWith('.') || !name.startsWith('.')))
-            matches << name;
+            // One stored just as it's typed goes first, before its twin.
+            matches.insert(name.startsWith(typed) ? 0 : matches.size(), name);
     if (matches.isEmpty())
         return text;
     if (matches.size() == 1)
@@ -994,6 +996,10 @@ QString Backend::complete(const QString &text, const QString &home, const QStrin
     for (const QString &m : matches)
         if (composed(m) == common)
             return head + m;
+    // Part of a name is given as it's stored too, so the rest can be typed.
+    for (QString stored = matches.first(); !stored.isEmpty(); stored.chop(1))
+        if (composed(stored) == common)
+            return head + stored;
     return head + common;
 }
 
