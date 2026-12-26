@@ -1074,7 +1074,7 @@ struct SearchFilter {
         // Split keeping the empty words between repeated spaces, so the text
         // left once the ext: words are taken out is as it was typed.
         QStringList words;
-        for (const QString &word : q.split(QLatin1Char(' '))) {
+        for (const QString &word : q.normalized(QString::NormalizationForm_C).split(QLatin1Char(' '))) {
             if (word.startsWith(QLatin1String("ext:"), Qt::CaseInsensitive)) {
                 for (QString ext : word.mid(4).split(QLatin1Char(','), Qt::SkipEmptyParts)) {
                     if (ext.startsWith(QLatin1Char('.')))
@@ -1089,7 +1089,10 @@ struct SearchFilter {
         text = words.join(QLatin1Char(' ')).trimmed();
     }
 
-    bool matchesName(const QString &name, bool isDir) const {
+    bool matchesName(const QString &stored, bool isDir) const {
+        // Compared composed, as the query is: macOS often stores "ó" as an o
+        // and a separate accent, which a keyboard types as one character.
+        const QString name = stored.normalized(QString::NormalizationForm_C);
         if (!extensions.isEmpty()) {
             if (isDir)
                 return false;
@@ -1597,12 +1600,13 @@ QVector<FolderModel::Entry> FolderModel::listRecent(const QString &xbel, bool sh
 }
 
 QVector<FolderModel::Entry> FolderModel::listItems(const QVariantList &items, const QString &query) {
+    const QString wanted = query.normalized(QString::NormalizationForm_C);
     QVector<Entry> entries;
     for (const QVariant &item : items) {
         const QVariantMap map = item.toMap();
         Entry e;
         e.name = map.value("name").toString();
-        if (!e.name.contains(query, Qt::CaseInsensitive))
+        if (!e.name.normalized(QString::NormalizationForm_C).contains(wanted, Qt::CaseInsensitive))
             continue;
         e.path = map.value("path").toString();
         e.kind = QStringLiteral("item");

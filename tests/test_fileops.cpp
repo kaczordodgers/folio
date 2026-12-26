@@ -526,6 +526,40 @@ private slots:
                  qPrintable(QString("told at %1 of %2").arg(lookedWhenTold).arg(looks)));
     }
 
+    void folderSearchFindsNamesWithSeparateAccents()
+    {
+        // The same name twice, as a keyboard types it and as macOS often
+        // stores it, with each accent a character of its own.
+        const QString typed = QString::fromUtf8("Umowa Łódź.pdf").normalized(QString::NormalizationForm_C);
+        const QString stored = typed.normalized(QString::NormalizationForm_D);
+        QVERIFY(typed != stored);
+        QTemporaryDir dir;
+        QDir(dir.path()).mkpath("typed");
+        QDir(dir.path()).mkpath("stored");
+        write(dir.filePath("typed/" + typed), "x");
+        write(dir.filePath("stored/" + stored), "x");
+        write(dir.filePath("stored/Umowa Lodz.pdf"), "x");
+        const QString query = QString::fromUtf8("łódź").normalized(QString::NormalizationForm_C);
+        for (const QString &q : {query, query.normalized(QString::NormalizationForm_D), query + " ext:pdf"}) {
+            QStringList found;
+            for (const auto &e : FolderModel::search(dir.path(), q, false, "name"))
+                found << e.path;
+            found.sort();
+            // Found, and still called what they're called on the disk.
+            QCOMPARE(found, QStringList({dir.filePath("stored/" + stored), dir.filePath("typed/" + typed)}));
+        }
+
+        // Typing a name in the folder finds the same.
+        const auto narrowed = FolderModel::narrowed(FolderModel::list(dir.filePath("stored"), false, "name", nullptr), query);
+        QCOMPARE(narrowed.size(), 1);
+        QCOMPARE(narrowed.first().name, stored);
+
+        // And so does a search in a plugin's view.
+        const QVariantList items{QVariantMap{{"name", stored}, {"path", "plugin:x/1"}},
+                                 QVariantMap{{"name", "Umowa Lodz.pdf"}, {"path", "plugin:x/2"}}};
+        QCOMPARE(FolderModel::listItems(items, query).size(), 1);
+    }
+
     void folderSearchFiltersByExtension()
     {
         QTemporaryDir dir;
@@ -5179,6 +5213,15 @@ private slots:
         QCOMPARE(Backend::complete("~/c", h, h), QString("~/c"));               // hidden stays hidden
         QCOMPARE(Backend::complete("Wo", h, h), QString("Work/"));
         QCOMPARE(Backend::complete("Wo", h, "recent:"), QString("Work/"));
+        // A folder whose accents are stored as characters of their own, as
+        // macOS often does, completes to its name as it's stored.
+        const QString typed = QString::fromUtf8("Łódź").normalized(QString::NormalizationForm_C);
+        const QString stored = typed.normalized(QString::NormalizationForm_D);
+        QDir(home.path()).mkpath(stored);
+        QCOMPARE(Backend::complete("~/" + typed.left(2), h, h), "~/" + stored + "/");
+        // Beside a longer one, as far as both agree is a folder's whole name.
+        QDir(home.path()).mkpath(typed + " 2");
+        QCOMPARE(Backend::complete("~/" + typed.left(2), h, h), "~/" + stored);
     }
 
     void backendKeepsTheWorkingDirectoryOnItsFolder()

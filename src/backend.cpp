@@ -973,21 +973,27 @@ QString Backend::complete(const QString &text, const QString &home, const QStrin
     // they agree, keeping how the user typed the front (~, relative).
     const int slash = text.lastIndexOf('/');
     const QString head = slash >= 0 ? text.left(slash + 1) : QString();
-    const QString part = text.mid(slash + 1);
+    // Compared composed, as a search is, and completed to the name as it's
+    // stored, since only that opens the folder.
+    const auto composed = [](const QString &name) { return name.normalized(QString::NormalizationForm_C); };
+    const QString part = composed(text.mid(slash + 1));
     const QString folder = expandTyped(head.isEmpty() ? "." : head, home, current);
     QStringList matches;
     const auto names = QDir(folder).entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden, QDir::Name);
     for (const QString &name : names)
-        if (name.startsWith(part) && (part.startsWith('.') || !name.startsWith('.')))
+        if (composed(name).startsWith(part) && (part.startsWith('.') || !name.startsWith('.')))
             matches << name;
     if (matches.isEmpty())
         return text;
     if (matches.size() == 1)
         return head + matches.first() + "/";
-    QString common = matches.first();
+    QString common = composed(matches.first());
     for (const QString &m : matches)
-        while (!m.startsWith(common))
+        while (!composed(m).startsWith(common))
             common.chop(1);
+    for (const QString &m : matches)
+        if (composed(m) == common)
+            return head + m;
     return head + common;
 }
 
