@@ -125,6 +125,81 @@ private slots:
         QCOMPARE(image.size(), QSize(400, 300));
     }
 
+    // Folio's own copies stay under a limit, checked as it starts: the ones
+    // read longest ago go, whatever the date of their picture, and only
+    // copies in the folder itself, never through a link.
+    void sharpPicturesStayUnderALimit()
+    {
+        QTemporaryDir dir;
+        const QString sharp = dir.filePath("cache/folio/sharp/");
+        const QDateTime now = QDateTime::currentDateTime();
+        // Sparse, so 200 MB of them take no room.
+        const auto make = [&](const QString &path, int readDaysAgo, int changedDaysAgo) {
+            QFile file(path);
+            return QDir().mkpath(QFileInfo(path).absolutePath()) && file.open(QIODevice::ReadWrite)
+                && file.resize(200 * 1024 * 1024)
+                && file.setFileTime(now.addDays(-readDaysAgo), QFileDevice::FileAccessTime)
+                && file.setFileTime(now.addDays(-changedDaysAgo), QFileDevice::FileModificationTime);
+        };
+        const auto name = [](char digit) { return QString(32, QLatin1Char(digit)); };
+        const QString oldest = sharp + "1024/" + name('a') + ".jpg", older = sharp + "512/" + name('b') + ".png",
+                      recent = sharp + "512/" + name('c') + ".jpg", newest = sharp + "1024/" + name('d') + ".jpg";
+        QVERIFY(make(oldest, 40, 1));
+        QVERIFY(make(older, 30, 2));
+        // The copy of an old photo, looked at yesterday.
+        QVERIFY(make(recent, 1, 5000));
+        QVERIFY(make(newest, 0, 3));
+
+        // None of these is a copy Folio made there.
+        const QString shared = dir.filePath("cache/thumbnails/large/" + name('e') + ".png"),
+                      beside = dir.filePath("cache/folio/" + name('e') + ".jpg"),
+                      loose = sharp + name('e') + ".jpg", named = sharp + "512/holiday.jpg",
+                      foreign = sharp + "other/" + name('e') + ".jpg",
+                      linkedFolder = dir.filePath("pictures/" + name('e') + ".jpg"),
+                      linkedFile = dir.filePath("photo.jpg");
+        const QStringList others{shared, beside, loose, named, foreign, linkedFolder, linkedFile};
+        for (const QString &path : others)
+            QVERIFY2(make(path, 90, 90), qPrintable(path));
+        QVERIFY(QFile::link(dir.filePath("pictures"), sharp + "2048"));
+        const QString link = sharp + "512/" + name('f') + ".jpg";
+        QVERIFY(QFile::link(linkedFile, link));
+
+        const Thumbnails thumbnails(dir.filePath("cache/thumbnails"), {dir.filePath("none")});
+        // Going away, the provider waits for what it started.
+        { ThumbnailProvider provider(&thumbnails); }
+        QVERIFY(!QFile::exists(oldest));
+        QVERIFY(!QFile::exists(older));
+        QVERIFY(QFile::exists(recent));
+        QVERIFY(QFile::exists(newest));
+        for (const QString &path : others)
+            QVERIFY2(QFile::exists(path), qPrintable(path));
+        QVERIFY(QFileInfo(link).isSymLink());
+
+        // Under the limit, nothing goes.
+        { ThumbnailProvider provider(&thumbnails); }
+        QVERIFY(QFile::exists(recent));
+        QVERIFY(QFile::exists(newest));
+    }
+
+    // A sharp/ that is a link itself leads to a folder that isn't Folio's.
+    void sharpPicturesBehindALinkStay()
+    {
+        QTemporaryDir dir;
+        QStringList files;
+        QVERIFY(QDir().mkpath(dir.filePath("elsewhere/512")));
+        QVERIFY(QDir().mkpath(dir.filePath("cache/folio")));
+        for (const char digit : {'a', 'b', 'c', 'd'}) {
+            files << dir.filePath("elsewhere/512/") + QString(32, QLatin1Char(digit)) + ".jpg";
+            QFile file(files.last());
+            QVERIFY(file.open(QIODevice::ReadWrite) && file.resize(200 * 1024 * 1024));
+        }
+        QVERIFY(QFile::link(dir.filePath("elsewhere"), dir.filePath("cache/folio/sharp")));
+        const Thumbnails thumbnails(dir.filePath("cache/thumbnails"), {dir.filePath("none")});
+        { ThumbnailProvider provider(&thumbnails); }
+        for (const QString &path : std::as_const(files))
+            QVERIFY2(QFile::exists(path), qPrintable(path));
+    }
+
     void thumbnailsFollowAPictureSavedOver()
     {
         // Qt keeps the images it has shown by their URL, and a re-read makes

@@ -61,6 +61,9 @@ public:
     QImage sharp(const QString &path, const QString &mime, int pixels, bool *fresh, QDateTime *modified,
                  const std::function<bool()> &stop = {}) const;
     void keep(const QImage &image, const QString &path, int pixels, const QDateTime &modified) const;
+    // Removes the copies keep() made that were read longest ago, until the
+    // rest fit in 512 MB. Never follows a link.
+    void trimSharp() const;
 
     static QString cacheKey(const QString &path);
     static QString bucketFor(int size);

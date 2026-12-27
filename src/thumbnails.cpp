@@ -18,11 +18,13 @@
 #include <QMimeDatabase>
 #include <QProcess>
 #include <QQuickTextureFactory>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QFile>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QUrl>
+#include <algorithm>
 #include <atomic>
 #include <csignal>
 #include <type_traits>
@@ -377,6 +379,47 @@ void Thumbnails::keep(const QImage &image, const QString &path, int pixels, cons
         QFile written(target);
         if (written.open(QIODevice::ReadWrite))
             written.setFileTime(modified, QFileDevice::FileModificationTime);
+    }
+}
+
+void Thumbnails::trimSharp() const {
+    struct Copy {
+        qint64 read;
+        qint64 size;
+        QString path;
+    };
+    constexpr qint64 limit = 512 * 1024 * 1024;
+    // Only what sharpPath() names. QFileInfo sees a link only without the
+    // slash at the end.
+    static const QRegularExpression folderName(QStringLiteral("\\A[0-9]+\\z")),
+        copyName(QStringLiteral("\\A[0-9a-f]{32}\\.(jpg|png)\\z"));
+    if (QFileInfo(m_sharpRoot.chopped(1)).isSymLink())
+        return;
+    QList<Copy> copies;
+    qint64 total = 0;
+    const auto folders = QDir(m_sharpRoot).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks);
+    for (const QFileInfo &folder : folders) {
+        if (!folderName.match(folder.fileName()).hasMatch())
+            continue;
+        const auto files = QDir(folder.filePath()).entryInfoList(QDir::Files | QDir::NoSymLinks, QDir::Unsorted);
+        for (const QFileInfo &file : files) {
+            if (!copyName.match(file.fileName()).hasMatch())
+                continue;
+            // When it was read, or made where the disk doesn't note reads:
+            // its modification time is the picture's.
+            copies.append({file.lastRead().toMSecsSinceEpoch(), file.size(), file.filePath()});
+            total += file.size();
+        }
+    }
+    if (total <= limit)
+        return;
+    std::sort(copies.begin(), copies.end(), [](const Copy &a, const Copy &b) { return a.read < b.read; });
+    for (const Copy &copy : std::as_const(copies)) {
+        if (total <= limit)
+            break;
+        // Another Folio may have removed it just now.
+        if (QFile::remove(copy.path) || !QFileInfo::exists(copy.path))
+            total -= copy.size;
     }
 }
 
@@ -807,6 +850,7 @@ ThumbnailProvider::ThumbnailProvider(const Thumbnails *thumbnails) : m_thumbnail
     // Thumbnailers are separate processes; a few at once keeps a big folder
     // filling in quickly without starving the machine.
     m_pool.setMaxThreadCount(qBound(2, QThread::idealThreadCount() / 2, 6));
+    m_pool.start([thumbnails] { thumbnails->trimSharp(); });
 }
 
 ThumbnailProvider::~ThumbnailProvider() {
